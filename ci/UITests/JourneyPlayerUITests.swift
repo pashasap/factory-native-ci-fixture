@@ -17,7 +17,12 @@ import XCTest
 /// `expect_event` step sees the lines written since the start of the last step before it that is not an
 /// `expect_event` (the action that should cause the event), so several `expect_event` steps after one tap all look at
 /// that tap. The lines it saw are written as `<NN>.events.log` beside the step record.
+///
+/// Relaunch (issue #89): `relaunch` ends the app and starts it again without reinstalling it, so its container, and
+/// with it what the app saved, is kept; `launch` with `fresh: true` starts from the install the runner made after
+/// uninstalling the app, so a fresh journey never sees what an earlier journey saved.
 final class JourneyPlayerUITests: XCTestCase {
+    private var relaunched: [String: Bool]?
     private var eventMark = 0
     private var markedAt = 1
     private var eventWindow = Data()
@@ -71,6 +76,15 @@ final class JourneyPlayerUITests: XCTestCase {
             app.launch()
             return app.wait(for: .runningForeground, timeout: 15)
                 ? ("pass", "") : ("fail", "the app did not reach the foreground within 15 s")
+        case "relaunch":
+            if index == 1 { return ("not supported", "a journey starts with `launch`; `relaunch` needs a running app") }
+            app.terminate()
+            let stopped = app.wait(for: .notRunning, timeout: 15)
+            app.launch()
+            let shown = app.wait(for: .runningForeground, timeout: 15)
+            relaunched = ["stopped": stopped, "foreground": shown]
+            if !stopped { return ("fail", "the app did not stop within 15 s") }
+            return shown ? ("pass", "") : ("fail", "the app did not reach the foreground within 15 s of the relaunch")
         case "tap":
             guard let query = query(step, app: app) else { return ("not supported", "the step names no target") }
             guard query.waitForExistence(timeout: timeout) else { return ("fail", notFound(step, timeout)) }
@@ -203,6 +217,10 @@ final class JourneyPlayerUITests: XCTestCase {
             "screen": ["file": stem + ".png", "sha256": hex(png)],
         ]
         record["tree"] = treeBytes.isEmpty ? NSNull() : ["file": stem + ".json", "sha256": hex(treeBytes)]
+        if let relaunch = relaunched {
+            record["relaunch"] = relaunch
+            relaunched = nil
+        }
         if step["do"] as? String == "expect_event" {
             try? eventWindow.write(to: out.appendingPathComponent(stem + ".events.log"))
             record["events"] = ["file": stem + ".events.log", "sha256": hex(eventWindow), "since_step": markedAt,

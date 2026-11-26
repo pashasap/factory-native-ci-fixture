@@ -50,10 +50,16 @@ struct SheetView: View {
 /// What a normal launch shows (no `-auditStop`): a small flow for the journey player (issue #86). Journey J-01 goes
 /// Welcome > name > greeting > All done and can be finished; J-02 goes to Settings, whose Save button does nothing.
 /// Issue #88: "Say hello" speaks and logs a `spoke` event (J-03 passes); "Stay quiet" does neither (J-04 fails).
+/// Issue #89: on "Profile", "Keep" saves the nickname to a file, so it survives a relaunch (J-05 passes), and keeps the
+/// motto in memory only, so a relaunch loses it (J-06 fails at its last step).
 struct FlowView: View {
     @State private var screen = "welcome"
     @State private var name = ""
     @State private var voice = AVSpeechSynthesizer()
+    @State private var nickname = KeptNickname.load()
+    @State private var motto = ""
+    @State private var draftNickname = ""
+    @State private var draftMotto = ""
 
     var body: some View {
         switch screen {
@@ -78,6 +84,18 @@ struct FlowView: View {
                 Text("Settings")
                 Button("Save") {}
             }
+        case "profile":
+            VStack(spacing: 24) {
+                TextField("Nickname", text: $draftNickname)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("nickname.field")
+                    .padding(.horizontal, 32)
+                TextField("Motto", text: $draftMotto)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("motto.field")
+                    .padding(.horizontal, 32)
+                Button("Keep") { keep() }
+            }
         default:
             VStack(spacing: 24) {
                 Text("Welcome")
@@ -88,8 +106,40 @@ struct FlowView: View {
                     voice.speak(AVSpeechUtterance(string: "hello"))
                 }
                 Button("Stay quiet") {}
+                Button("Profile") { screen = "profile" }
+                if !nickname.isEmpty { Text("Kept nickname: \(nickname)") }
+                if !motto.isEmpty { Text("Kept motto: \(motto)") }
             }
         }
+    }
+
+    private func keep() {
+        if !draftNickname.isEmpty {
+            nickname = draftNickname
+            KeptNickname.save(draftNickname)
+            FactoryEvents.log("saved", "nickname")
+        }
+        if !draftMotto.isEmpty { motto = draftMotto }
+        screen = "welcome"
+    }
+}
+
+/// The one value the fixture saves (issue #89): an atomically written file in Application Support.
+enum KeptNickname {
+    private static var file: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("kept-nickname.txt")
+    }
+
+    static func load() -> String {
+        guard let file, let data = try? Data(contentsOf: file) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    static func save(_ value: String) {
+        guard let file else { return }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data(value.utf8).write(to: file, options: .atomic)
     }
 }
 
