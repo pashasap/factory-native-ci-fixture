@@ -52,6 +52,8 @@ struct SheetView: View {
 /// Issue #88: "Say hello" speaks and logs a `spoke` event (J-03 passes); "Stay quiet" does neither (J-04 fails).
 /// Issue #89: on "Profile", "Keep" saves the nickname to a file, so it survives a relaunch (J-05 passes), and keeps the
 /// motto in memory only, so a relaunch loses it (J-06 fails at its last step).
+/// Issue #90: "Help" opens a screen with no way out: no control, and no swipe or back gesture leaves it, so the fuzz
+/// must report it as a dead end. Every other screen has a way back, so it is the only dead end of the fixture.
 struct FlowView: View {
     @State private var screen = "welcome"
     @State private var name = ""
@@ -78,12 +80,18 @@ struct FlowView: View {
                 Button("Finish") { screen = "done" }
             }
         case "done":
-            Text("All done")
+            VStack(spacing: 24) {
+                Text("All done")
+                Button("Start again") { screen = "welcome" }
+            }
         case "settings":
             VStack(spacing: 24) {
                 Text("Settings")
                 Button("Save") {}
+                Button("Back") { screen = "welcome" }
             }
+        case "lost":
+            Text("There is no way out of here")
         case "profile":
             VStack(spacing: 24) {
                 TextField("Nickname", text: $draftNickname)
@@ -107,6 +115,7 @@ struct FlowView: View {
                 }
                 Button("Stay quiet") {}
                 Button("Profile") { screen = "profile" }
+                Button("Help") { screen = "lost" }
                 if !nickname.isEmpty { Text("Kept nickname: \(nickname)") }
                 if !motto.isEmpty { Text("Kept motto: \(motto)") }
             }

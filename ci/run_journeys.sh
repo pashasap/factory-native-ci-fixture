@@ -23,7 +23,13 @@ while read -r METHOD ID FRESH <&3; do
     echo "OUTCOME cutoff at $CUTOFF s: journey $ID and the ones after it did not start" | tee -a $A/outcome.txt
     break
   fi
-  if [ "$FRESH" = "1" ]; then xcrun simctl uninstall "$SIM_UDID" "com.example.$APP" > /dev/null 2>&1 < /dev/null; fi
+  if [ "$FRESH" = "1" ] && ! xcrun simctl uninstall "$SIM_UDID" "com.example.$APP" >/dev/null 2>&1 </dev/null; then
+    C=$(xcrun simctl get_app_container "$SIM_UDID" "com.example.$APP" data 2>/dev/null </dev/null)
+    if [ -n "$C" ]; then
+      echo "OUTCOME journey $ID did not start: the old app is still installed" | tee -a $A/outcome.txt
+      continue
+    fi
+  fi
   echo "JOURNEY $ID begin at ${now}s fresh=$FRESH" | tee -a $A/timing.txt
   TEST_RUNNER_JOURNEY_FRESH=$FRESH TEST_RUNNER_JOURNEY_APP_ID="com.example.$APP" NSUnbufferedIO=YES xcodebuild test-without-building -xctestrun "$XTR" \
     -destination "platform=iOS Simulator,id=$SIM_UDID" \
