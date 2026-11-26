@@ -11,8 +11,9 @@ import XCTest
 /// (`FUZZ_MAX_ACTIONS`), whichever comes first. Every choice comes from a generator seeded with `FUZZ_SEED`, and the
 /// choice depends only on the seed and on the screens seen, so the same seed takes the same path on the same app.
 ///
-/// A screen is known by its signature: the sha256 of the sorted type, identifier and label of its texts and controls
-/// (the keyboard is left out). On each screen the fuzz prefers an action it has not yet tried in the current stay on
+/// A screen is known by its signature: the sha256 of the sorted type, identifier and label of its texts and controls.
+/// The system keyboard and its suggestion bar are left out, and the fuzz never taps a text field: the suggestions
+/// the keyboard offers differ from run to run, so a walk that typed through them could not be replayed. On each screen the fuzz prefers an action it has not yet tried in the current stay on
 /// that screen, then one it never tried there. When `FUZZ_BOUND` actions in a row left the screen unchanged and
 /// together tried every action the screen offers, the fuzz closes the app and opens it again and goes on.
 ///
@@ -40,8 +41,9 @@ final class FuzzUITests: XCTestCase {
         .segmentedControl, .stepper, .searchField, .navigationBar, .alert,
     ]
     private static let tappable: Set<XCUIElement.ElementType> = [
-        .button, .textField, .secureTextField, .switch, .toggle, .link, .tab, .cell, .searchField,
+        .button, .switch, .toggle, .link, .tab, .cell,
     ]
+    private static let systemInput = "SystemInputAssistantView"
 
     private var pass = "pass-1"
     private var header: [String: Any] = [:]
@@ -184,7 +186,8 @@ final class FuzzUITests: XCTestCase {
         var back: CGPoint?
         var seen: [String: Int] = [:]
         func visit(_ s: XCUIElementSnapshot, inBar: Bool) {
-            if s.elementType == .keyboard { return }
+            if s.elementType == .keyboard || s.identifier == FuzzUITests.systemInput { return }
+            if s.elementType == .window && holdsSystemInput(s) { return }
             if FuzzUITests.signed.contains(s.elementType) {
                 parts.append("\(s.elementType.rawValue)|\(s.identifier)|\(s.label)")
             }
@@ -223,8 +226,14 @@ final class FuzzUITests: XCTestCase {
                       actions: taps + moves)
     }
 
+    /// True when this part of the tree holds the system keyboard or its suggestion bar (a window of its own).
+    private func holdsSystemInput(_ s: XCUIElementSnapshot) -> Bool {
+        if s.elementType == .keyboard || s.identifier == FuzzUITests.systemInput { return true }
+        return s.children.contains { holdsSystemInput($0) }
+    }
+
     private func findKeyboards(_ s: XCUIElementSnapshot, into out: inout [CGRect]) {
-        if s.elementType == .keyboard {
+        if s.elementType == .keyboard || s.identifier == FuzzUITests.systemInput {
             out.append(s.frame)
             return
         }
