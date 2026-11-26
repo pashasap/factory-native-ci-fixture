@@ -46,11 +46,52 @@ struct SheetView: View {
     }
 }
 
+/// What a normal launch shows (no `-auditStop`): a small flow for the journey player (issue #86). Journey J-01 goes
+/// Welcome > name > greeting > All done and can be finished; J-02 goes to Settings, whose Save button does nothing.
+struct FlowView: View {
+    @State private var screen = "welcome"
+    @State private var name = ""
+
+    var body: some View {
+        switch screen {
+        case "name":
+            VStack(spacing: 24) {
+                Text("What is your name?")
+                TextField("Your name", text: $name)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("name.field")
+                    .padding(.horizontal, 32)
+                Button("Continue") { screen = "hello" }
+            }
+        case "hello":
+            VStack(spacing: 24) {
+                Text("Hello, \(name)")
+                Button("Finish") { screen = "done" }
+            }
+        case "done":
+            Text("All done")
+        case "settings":
+            VStack(spacing: 24) {
+                Text("Settings")
+                Button("Save") {}
+            }
+        default:
+            VStack(spacing: 24) {
+                Text("Welcome")
+                Button("Start") { screen = "name" }
+                Button("Settings") { screen = "settings" }
+            }
+        }
+    }
+}
+
 struct StopView: View {
     let stop: String
 
     var body: some View {
         switch stop {
+        case "":
+            FlowView()
         case "good":
             Button("Play") {}
                 .accessibilityIdentifier("fixture.good")
