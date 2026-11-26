@@ -1,3 +1,4 @@
+import AVFoundation
 import Core
 import Foundation
 import SwiftUI
@@ -48,9 +49,11 @@ struct SheetView: View {
 
 /// What a normal launch shows (no `-auditStop`): a small flow for the journey player (issue #86). Journey J-01 goes
 /// Welcome > name > greeting > All done and can be finished; J-02 goes to Settings, whose Save button does nothing.
+/// Issue #88: "Say hello" speaks and logs a `spoke` event (J-03 passes); "Stay quiet" does neither (J-04 fails).
 struct FlowView: View {
     @State private var screen = "welcome"
     @State private var name = ""
+    @State private var voice = AVSpeechSynthesizer()
 
     var body: some View {
         switch screen {
@@ -80,6 +83,11 @@ struct FlowView: View {
                 Text("Welcome")
                 Button("Start") { screen = "name" }
                 Button("Settings") { screen = "settings" }
+                Button("Say hello") {
+                    FactoryEvents.log("spoke", "hello")
+                    voice.speak(AVSpeechUtterance(string: "hello"))
+                }
+                Button("Stay quiet") {}
             }
         }
     }

@@ -3,7 +3,9 @@
 # `ci/journeys.txt` holds one line per journey: <test method> <journey id> <1 when it starts from a fresh install>.
 # Before a fresh journey the app is uninstalled; xcodebuild installs it again, so the journey starts the way a new
 # user starts. Nothing else is set: no launch argument, no file, no state. The runner tells the player that the
-# install is fresh through TEST_RUNNER_JOURNEY_FRESH (xcodebuild hands TEST_RUNNER_* to the test runner).
+# install is fresh through TEST_RUNNER_JOURNEY_FRESH (xcodebuild hands TEST_RUNNER_* to the test runner), and names
+# the app whose development event log the player reads through TEST_RUNNER_JOURNEY_APP_ID (issue #88). After each
+# journey the whole event log of the app is kept as events/<journey>.log.
 #   $1 = no journey starts later than this many seconds after JOB_T0; PER_JOURNEY_S bounds one journey's run.
 set +e
 CUTOFF=$1; PER_JOURNEY_S=${PER_JOURNEY_S:-300}
@@ -23,7 +25,7 @@ while read -r METHOD ID FRESH <&3; do
   fi
   if [ "$FRESH" = "1" ]; then xcrun simctl uninstall "$SIM_UDID" "com.example.$APP" > /dev/null 2>&1 < /dev/null; fi
   echo "JOURNEY $ID begin at ${now}s fresh=$FRESH" | tee -a $A/timing.txt
-  TEST_RUNNER_JOURNEY_FRESH=$FRESH NSUnbufferedIO=YES xcodebuild test-without-building -xctestrun "$XTR" \
+  TEST_RUNNER_JOURNEY_FRESH=$FRESH TEST_RUNNER_JOURNEY_APP_ID="com.example.$APP" NSUnbufferedIO=YES xcodebuild test-without-building -xctestrun "$XTR" \
     -destination "platform=iOS Simulator,id=$SIM_UDID" \
     -test-timeouts-enabled YES -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 180 \
     -parallel-testing-enabled NO -resultBundlePath "$A/$ID.xcresult" \
@@ -38,6 +40,10 @@ while read -r METHOD ID FRESH <&3; do
   done
   wait $pid 2>/dev/null
   rm -rf "$A/$ID.xcresult"
+  C=$(xcrun simctl get_app_container "$SIM_UDID" "com.example.$APP" data 2>/dev/null < /dev/null)
+  if [ -n "$C" ] && [ -f "$C/Library/Caches/factory-events/events.log" ]; then
+    mkdir -p $A/events; cp "$C/Library/Caches/factory-events/events.log" "$A/events/$ID.log"
+  fi
   echo "JOURNEY $ID end at $(( $(date +%s) - JOB_T0 ))s" | tee -a $A/timing.txt
 done 3< ci/journeys.txt
 pkill -x AuditStopsUITests-Runner 2>/dev/null

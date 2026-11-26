@@ -10,7 +10,18 @@ import XCTest
 /// state written from outside. After every step the player writes the screen, the element tree and a step record
 /// with the sha256 digests of those bytes to `/tmp/journeys/<journey>/`. It does not judge the journey: the factory
 /// does, on the server, from those files. A verb it does not play is recorded as `not supported`, never skipped.
+///
+/// Events (issue #88): a DEBUG build of the app appends `<UTC time> <event> <text>` lines to
+/// `Library/Caches/factory-events/events.log` in its own container (`FactoryEvents.swift`). The player finds that
+/// container by the bundle id the runner names (`JOURNEY_APP_ID`) and reads the file; it never writes it. Rule: an
+/// `expect_event` step sees the lines written since the start of the last step before it that is not an
+/// `expect_event` (the action that should cause the event), so several `expect_event` steps after one tap all look at
+/// that tap. The lines it saw are written as `<NN>.events.log` beside the step record.
 final class JourneyPlayerUITests: XCTestCase {
+    private var eventMark = 0
+    private var markedAt = 1
+    private var eventWindow = Data()
+
     override func setUpWithError() throws { continueAfterFailure = true }
 
     @MainActor
@@ -31,6 +42,10 @@ final class JourneyPlayerUITests: XCTestCase {
             let index = offset + 1
             let verb = step["do"] as? String ?? ""
             let began = Date()
+            if verb != "expect_event" {
+                eventMark = eventLog().count
+                markedAt = index
+            }
             let (result, detail) = perform(step, verb: verb, index: index, app: app, fresh: fresh)
             let seconds = Date().timeIntervalSince(began)
             capture(id: id, index: index, step: step, result: result, detail: detail, fresh: fresh,
@@ -86,9 +101,51 @@ final class JourneyPlayerUITests: XCTestCase {
             while query.exists && Date() < end { usleep(250_000) }
             return query.exists
                 ? ("fail", "\(describe(step)) is still shown after \(Int(timeout)) s") : ("pass", "")
+        case "expect_event":
+            guard let event = step["event"] as? String else { return ("not supported", "the step names no event") }
+            return expectEvent(event, containing: step["contains"] as? String, timeout: timeout)
         default:
             return ("not supported", "the player does not support `\(verb)`")
         }
+    }
+
+    private func expectEvent(_ event: String, containing wanted: String?, timeout: Double) -> (String, String) {
+        let end = Date().addingTimeInterval(timeout)
+        repeat {
+            let log = eventLog()
+            eventWindow = log.count >= eventMark ? log.subdata(in: eventMark..<log.count) : log
+            let lines = String(decoding: eventWindow, as: UTF8.self).split(separator: "\n")
+            let hit = lines.contains { line in
+                let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
+                guard parts.count >= 2, String(parts[1]) == event else { return false }
+                return wanted.map { parts.count == 3 && parts[2].contains($0) } ?? true
+            }
+            if hit { return ("pass", "") }
+            usleep(250_000)
+        } while Date() < end
+        let holding = wanted.map { " holding '\($0)'" } ?? ""
+        let missing = eventLogURL() == nil ? " (the app wrote no event log)" : ""
+        return ("fail", "no `\(event)` event\(holding) was logged since step \(markedAt) within \(Int(timeout)) s\(missing)")
+    }
+
+    /// The app's event log, found through the container metadata of the simulator (an app's data containers are
+    /// siblings of the runner's own home folder), or nil before the app has written one.
+    private func eventLogURL() -> URL? {
+        guard let appID = ProcessInfo.processInfo.environment["JOURNEY_APP_ID"], !appID.isEmpty else { return nil }
+        let containers = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent()
+        let folders = (try? FileManager.default.contentsOfDirectory(at: containers, includingPropertiesForKeys: nil)) ?? []
+        for folder in folders {
+            let meta = folder.appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist")
+            guard let info = NSDictionary(contentsOf: meta), info["MCMMetadataIdentifier"] as? String == appID else { continue }
+            let file = folder.appendingPathComponent("Library/Caches/factory-events/events.log")
+            return FileManager.default.fileExists(atPath: file.path) ? file : nil
+        }
+        return nil
+    }
+
+    private func eventLog() -> Data {
+        guard let url = eventLogURL() else { return Data() }
+        return (try? Data(contentsOf: url)) ?? Data()
     }
 
     @MainActor
@@ -146,6 +203,12 @@ final class JourneyPlayerUITests: XCTestCase {
             "screen": ["file": stem + ".png", "sha256": hex(png)],
         ]
         record["tree"] = treeBytes.isEmpty ? NSNull() : ["file": stem + ".json", "sha256": hex(treeBytes)]
+        if step["do"] as? String == "expect_event" {
+            try? eventWindow.write(to: out.appendingPathComponent(stem + ".events.log"))
+            record["events"] = ["file": stem + ".events.log", "sha256": hex(eventWindow), "since_step": markedAt,
+                                "log": eventLogURL() == nil ? "missing" : "found"]
+            eventWindow = Data()
+        }
         if let data = try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]) {
             try? data.write(to: out.appendingPathComponent(stem + ".step.json"))
         }
